@@ -1,0 +1,31 @@
+name: Покрытие прейскуранта
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          path: base
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - run: node base/scripts/build.mjs
+      - run: node candidate/scripts/build.mjs
+      - run: node candidate/scripts/tariff-report.mjs base/dist/research-directory-sampling-trial.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tariff-report
+          path: candidate/dist/tariff-report.json
+          if-no-files-found: error
