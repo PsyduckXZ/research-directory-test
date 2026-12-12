@@ -22,7 +22,21 @@ function applicationRoman(number) {
 // These tariff items bill each distinct selected measurement within the sample.
 const perMeasurementTariffs = new Set(["7:55.1", "7:55.2", "8:50", "8:103", "8:341"]);
 
-function applicationTariffs(indicators) {
+function measurementRate(price, unitId, amount) {
+  const unit = price.billingUnits.find(option => option.id === unitId);
+  if (!unit) return null;
+  const count = Number(amount);
+  if (!/^\d+$/.test(amount) || !Number.isSafeInteger(count) || count < 1) return null;
+  let code = unit.code;
+  if (!code) {
+    for (const rate of price.volumeRates) {
+      if (count >= rate.min) code = rate.code;
+    }
+  }
+  return { label: unit.label, code };
+}
+
+function applicationTariffs(indicators, units = new Map()) {
   const sections = new Map();
   const uncertainties = new Set();
   const preparations = new Map();
@@ -39,10 +53,16 @@ function applicationTariffs(indicators) {
     }
   }
 
-  for (const { name, type, price } of indicators) {
+  for (const indicator of indicators) {
+    const { name, type, price } = indicator;
+    const unit = units.get(indicator);
+    if (price?.billingUnits && !unit?.code) {
+      uncertainties.add(name + " (уточните единицу расчёта и количество)");
+      continue;
+    }
     const measurement = JSON.stringify([type, name.trim().toLocaleLowerCase("ru")
       .replace(/\s*\(отдельная строка таблицы\)$/u, "")]);
-    const tariff = parseApplicationTariff(price?.code);
+    const tariff = parseApplicationTariff(unit?.code ?? price?.code);
     if (!tariff) {
       const options = price?.code && price.code !== "Уточнить" ? price.code : "";
       const reason = [options, price?.note].filter(Boolean).join(" · ");
@@ -112,13 +132,37 @@ function openApplicationSample(category, sample = null) {
       amount.placeholder = "Количество и периодичность";
       amount.setAttribute("aria-label", "Количество: " + indicator.name);
       amount.value = sample?.measurementQuantities?.[index] ?? "";
+      const units = indicator.price?.billingUnits;
+      let unitSelect;
+      let frequency;
+      if (units) {
+        unitSelect = document.createElement("select");
+        unitSelect.name = "unit-" + index;
+        unitSelect.required = true;
+        unitSelect.setAttribute("aria-label", "Единица расчёта: " + indicator.name);
+        unitSelect.append(new Option("Выберите единицу расчёта", ""));
+        for (const unit of units) unitSelect.append(new Option(unit.label, unit.id));
+        unitSelect.value = sample?.measurementUnits?.[index] ?? "";
+        amount.placeholder = "Количество за одно обследование";
+        amount.inputMode = "numeric";
+        frequency = document.createElement("input");
+        frequency.name = "frequency-" + index;
+        frequency.placeholder = "Периодичность, например 2 раза в год";
+        frequency.setAttribute("aria-label", "Периодичность: " + indicator.name);
+        frequency.value = sample?.measurementFrequencies?.[index] ?? "";
+        amountField.append(unitSelect, amount, frequency);
+      }
       const updateAmountField = () => {
         amountField.hidden = !checkbox.checked;
         amount.disabled = !checkbox.checked;
+        if (unitSelect) {
+          unitSelect.disabled = !checkbox.checked;
+          frequency.disabled = !checkbox.checked;
+        }
       };
       checkbox.addEventListener("change", updateAmountField);
       updateAmountField();
-      amountField.append(amount);
+      if (!units) amountField.append(amount);
       item.append(label, amountField);
       group.push(item);
     } else {
@@ -144,11 +188,23 @@ function openApplicationSample(category, sample = null) {
 
 function applicationRows() {
   return applicationSamples.map((sample, index) => {
-    const { labels, uncertainties } = applicationTariffs(sample.indicators);
+    const units = new Map();
+    for (const [index, id] of Object.entries(sample.measurementUnits ?? {})) {
+      const indicator = sample.category.indicators[index];
+      if (!indicator?.price?.billingUnits) continue;
+      const unit = measurementRate(indicator.price, id, sample.measurementQuantities?.[index]);
+      if (unit) units.set(indicator, unit);
+    }
+    const { labels, uncertainties } = applicationTariffs(sample.indicators, units);
     const name = sample.name + (labels.length ? " (" + labels.join(", ") + ")" : "");
     const quantity = sample.measurementQuantities
-      ? Object.entries(sample.measurementQuantities).map(([index, amount]) =>
-        sample.category.indicators[index].name + ": " + amount).join("\n")
+      ? Object.entries(sample.measurementQuantities).map(([index, amount]) => {
+        const indicator = sample.category.indicators[index];
+        const unit = units.get(indicator);
+        const frequency = sample.measurementFrequencies?.[index];
+        const description = indicator.name + (unit ? " (" + unit.label + ")" : "");
+        return description + ": " + [amount, frequency].filter(Boolean).join(", ");
+      }).join("\n")
       : sample.quantity;
     return { number: index + 1, name, quantity, uncertainties };
   });
@@ -269,7 +325,23 @@ function setupApplication() {
         : "Укажите название и количество и выберите хотя бы одно исследование.";
       return;
     }
-    const entry = { category, name, quantity, indicators, measurementQuantities };
+    const measurementUnits = Object.fromEntries(selectedIndices
+      .filter(index => category.indicators[index].price?.billingUnits)
+      .map(index => [index, fields.get("unit-" + index)]));
+    const measurementFrequencies = {};
+    for (const [index, unitId] of Object.entries(measurementUnits)) {
+      const price = category.indicators[index].price;
+      if (!price.billingUnits.some(unit => unit.id === unitId)) {
+        status.textContent = "Выберите единицу расчёта освещённости.";
+        return;
+      }
+      if (!measurementRate(price, unitId, measurementQuantities[index])) {
+        status.textContent = "Укажите количество целым числом больше нуля. Периодичность укажите отдельно.";
+        return;
+      }
+      measurementFrequencies[index] = fields.get("frequency-" + index).trim();
+    }
+    const entry = { category, name, quantity, indicators, measurementQuantities, measurementUnits, measurementFrequencies };
     if (sample) Object.assign(sample, entry);
     else applicationSamples.push(entry);
     showApplicationOverview();
