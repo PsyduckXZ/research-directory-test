@@ -71,6 +71,16 @@ const applicationOverview = document.querySelector("#application-overview");
 const applicationTrigger = document.querySelector("#open-application");
 let applicationEdit;
 
+function applicationStudyNotes(indicators) {
+  const keys = indicators.map(({ type, name, price }) => JSON.stringify([type, name, price?.note || ""]));
+  const counts = new Map();
+  for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1);
+  return indicators.map(({ limit, basis, price }, index) => {
+    if (counts.get(keys[index]) === 1) return price?.note;
+    return [limit, basis, price?.note].filter(Boolean).join(" · ");
+  });
+}
+
 function openApplicationSample(category, sample = null) {
   applicationEdit = { category, sample };
   const workplace = category.catalogSubgroup === "workplace";
@@ -88,6 +98,7 @@ function openApplicationSample(category, sample = null) {
   applicationEditor.querySelector("#application-editor-status").textContent = "";
 
   const groups = new Map();
+  const notes = applicationStudyNotes(category.indicators);
   for (const [index, indicator] of category.indicators.entries()) {
     const label = document.createElement("label");
     const checkbox = document.createElement("input");
@@ -96,7 +107,7 @@ function openApplicationSample(category, sample = null) {
     checkbox.value = String(index);
     checkbox.checked = sample?.indicators.includes(indicator) ?? false;
     label.append(checkbox, document.createTextNode(indicator.name));
-    const note = indicator.price?.note;
+    const note = notes[index];
     if (note) {
       const description = document.createElement("small");
       description.textContent = note;
