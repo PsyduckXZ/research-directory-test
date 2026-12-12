@@ -18,3 +18,4 @@ jobs:
       - run: node scripts/build.mjs --check
       - run: node scripts/build.mjs
       - run: node scripts/check-search.mjs
+      - run: node scripts/check-lighting.mjs
